@@ -1,7 +1,7 @@
 {
   "name": "lettresprepa-major",
-  "version": "1.0.0",
-  "description": "LettresPrépa Major — Plateforme Français-Philosophie CPGE Style Duolingo (« Les arcanes de la création » 2026-2027 : Platon, Zola, Woolf, Méthodo Dissertation & Résumé, 20 Unités, 120 Leçons, 480+ Questions)",
+  "version": "2.0.0",
+  "description": "LettresPrépa Major — Plateforme Français-Philosophie CPGE Style Duolingo Rouge (« Les arcanes de la création » 2026-2027 : 24 Unités, 576 Questions, Analyse Express Chronométrée, Résumés des 4 Œuvres, 18 Études de Livres, Simulateur Khôlle, Boîte à Outils Langue/Style, Atelier Résumé & PWA)",
   "scripts": {
     "build": "node build.js",
     "test": "node test/verify_all.js"

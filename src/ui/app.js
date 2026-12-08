@@ -1,6 +1,7 @@
-// LettresPrépa Major — Application Complète Style Duolingo (« Les arcanes de la création » 2026-2027)
-// Shell 3 colonnes : Parcours 20 Unités (120 Leçons / 480 Questions), Cours 12 Chapitres,
-// Atelier Résumé CPGE, 36 Dissertations + 3 Épreuves Blanches, 48 Flashcards & Fiches Major, Boutique & Ligues.
+// LettresPrépa Major — Application Complète Style Duolingo Rouge (« Les arcanes de la création » 2026-2027)
+// Shell 3 colonnes : Parcours 24 Unités (144 Leçons / 576 Questions), Analyse Express Chronométrée (12 textes),
+// Cours 12 Chapitres + Résumés Intégraux des Œuvres (30 étapes), Atelier Résumé CPGE, Culture & 18 Études de Livres + Khôlle,
+// 36 Dissertations + 3 Épreuves Blanches, 60 Flashcards & Boîte à Outils Français (Figures, Style, Orthographe), PWA Téléchargeable.
 
 (function () {
   'use strict';
@@ -8,7 +9,13 @@
   const FE = window.FrenchEngine;
   const LP = window.LessonPlayer;
   const RL = window.ResumeLab;
+  const AL = window.AnalyseLab;
+  const CW = window.CultureWorksUI;
   const COURSE = window.COURSE_DATA || [];
+  const WORKS = window.WORKS_SUMMARIES || [];
+  const ANALYSES = window.ANALYSES_DATA || [];
+  const CULTURE = window.CULTURE_BOOKS_DATA || { books: [], cultureQuiz: [], kholleSubjects: [] };
+  const TOOLKIT = window.FRENCH_TOOLKIT || { figures: [], connectors: [], styleUpgrades: [], grammarTraps: [], toolkitQuiz: [] };
   const FICHES = window.MAJOR_FICHES || { flashcards: [], concoursSpecs: [], lexique: [], traps: [], leagues: [] };
   const CONCOURS = window.CONCOURS_DATA || { subjects: [], mockExams: [] };
   const RESUMES = window.RESUMES_DATA || [];
@@ -17,8 +24,32 @@
     ...(window.PARCOURS_PART2 || []),
     ...(window.PARCOURS_PART3 || []),
     ...(window.PARCOURS_PART4 || []),
-    ...(window.PARCOURS_PART5 || [])
+    ...(window.PARCOURS_PART5 || []),
+    ...(window.PARCOURS_PART6 || [])
   ];
+
+  // ---- PWA INSTALL PROMPT & SERVICE WORKER ----
+  let deferredInstallPrompt = null;
+  let isAppInstalled = typeof window !== 'undefined' && (
+    (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+    window.navigator.standalone === true
+  );
+  if (typeof window !== 'undefined') {
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      if (typeof render === 'function' && ui && ui.showDownloadModal) render();
+    });
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      isAppInstalled = true;
+    });
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+  }
 
   const STORE_KEY = 'lettresprepa_major_state_v1';
   const MAX_HEARTS = 5;
@@ -58,6 +89,9 @@
       mistakes: [],
       doneResumes: {},
       doneDisserts: {},
+      doneAnalyses: {},
+      readBooks: {},
+      readWorkParts: {},
       masteredCards: {},
       daily: {
         day: todayStr(),
@@ -80,6 +114,9 @@
       s.mistakes = Array.isArray(s.mistakes) ? s.mistakes : [];
       s.doneResumes = s.doneResumes || {};
       s.doneDisserts = s.doneDisserts || {};
+      s.doneAnalyses = s.doneAnalyses || {};
+      s.readBooks = s.readBooks || {};
+      s.readWorkParts = s.readWorkParts || {};
       s.masteredCards = s.masteredCards || {};
       s.activeDays = Array.isArray(s.activeDays) ? s.activeDays : [todayStr()];
       if (!s.daily || s.daily.day !== todayStr()) {
@@ -213,27 +250,135 @@
 
   // ---- UI STATE ----
   const ui = {
-    view: 'parcours', // 'parcours' | 'course' | 'resume' | 'concours' | 'fiches' | 'shop'
-    sectionFilter: 0, // 0 = all, 1..6
+    view: 'parcours', // 'parcours' | 'analyse' | 'course' | 'resume' | 'culture' | 'concours' | 'fiches' | 'shop'
+    sectionFilter: 0, // 0 = all, 1..7
     selectedPopover: null, // { unitId, nodeId }
+    courseTab: 'chapters', // 'chapters' | 'works'
     courseCat: 'ALL',
     courseQuery: '',
     activeChapterId: COURSE[0] ? COURSE[0].id : null,
+    activeWorkId: WORKS[0] ? WORKS[0].id : null,
+    workQuery: '',
+    analyseState: { selectedId: ANALYSES[0] ? ANALYSES[0].id : null, filter: 'ALL', speedMode: 'blitz', sessions: {} },
+    analyseController: null,
     resumeState: { selectedId: RESUMES[0] ? RESUMES[0].id : 'free', filter: 'ALL', freeTarget: 100 },
+    cultureTab: 'books', // 'books' | 'quiz' | 'kholle'
+    bookCat: 'ALL',
+    bookQuery: '',
+    activeBookId: CULTURE.books[0] ? CULTURE.books[0].id : null,
+    activeKholleId: CULTURE.kholleSubjects[0] ? CULTURE.kholleSubjects[0].id : null,
+    kholleState: {
+      preset: 1200,
+      remainingSec: 1200,
+      running: false,
+      interval: null,
+      showGuide: false,
+      grid: { pb: 3, maitrise: 4, liens: 4, oral: 2, entretien: 2 }
+    },
     concoursTab: 'dissert', // 'dissert' | 'exams'
     concoursFilter: 'ALL',
     concoursQuery: '',
     activeDissertId: CONCOURS.subjects[0] ? CONCOURS.subjects[0].id : null,
     showDissertIntro: false,
     examSession: null, // { exam, idx, answers, remainingSec, interval, done }
-    fichesTab: 'cards', // 'cards' | 'specs' | 'lexique' | 'traps'
+    fichesTab: 'cards', // 'cards' | 'figures' | 'connectors' | 'grammar' | 'traps' | 'lexique' | 'specs'
+    figFamily: 'ALL',
+    figQuery: '',
     cardTag: 'ALL',
     cardIdx: 0,
     cardFlipped: false,
     cardOrder: null,
     lexQuery: '',
+    showDownloadModal: false,
+    showMobileMore: false,
     toast: null
   };
+
+  function downloadIconSvg(size) {
+    const s = size || 20;
+    return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>`;
+  }
+
+  function stopKholleTimer() {
+    if (ui.kholleState && ui.kholleState.interval) {
+      clearInterval(ui.kholleState.interval);
+      ui.kholleState.interval = null;
+      ui.kholleState.running = false;
+    }
+  }
+
+  function stopAnalyseTimer() {
+    if (ui.analyseController && typeof ui.analyseController.stopTimer === 'function') {
+      ui.analyseController.stopTimer();
+    }
+    if (ui.analyseState && ui.analyseState.timerInterval) {
+      clearInterval(ui.analyseState.timerInterval);
+      ui.analyseState.timerInterval = null;
+    }
+  }
+
+  function triggerBlobDownload(filename, content, mime) {
+    const blob = new Blob([content], { type: mime || 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 300);
+  }
+
+  async function downloadOfflineHtmlApp() {
+    // Sur GitHub Pages (http/https), tente d'abord de télécharger le bundle autonome dist/lettresprepa_major.html
+    if (location.protocol === 'http:' || location.protocol === 'https:') {
+      try {
+        const resp = await fetch('./dist/lettresprepa_major.html', { cache: 'no-cache' });
+        if (resp.ok) {
+          const text = await resp.text();
+          if (text && text.length > 50000 && text.includes('BUILD_MARKER')) {
+            triggerBlobDownload('LettresPrepa_Major_HorsLigne.html', text, 'text/html;charset=utf-8');
+            showToast('📥 Application hors-ligne téléchargée (LettresPrepa_Major_HorsLigne.html) !', 'green');
+            return;
+          }
+        }
+      } catch (e) {}
+    }
+    // Fallback universel : sérialisation propre du document courant (sans modal ni toast ouvert)
+    try {
+      const clone = document.documentElement.cloneNode(true);
+      clone.querySelectorAll('#download-app-modal, #mobile-more-sheet, #duo-toast, .dl-overlay').forEach(el => el.remove());
+      const appNode = clone.querySelector('#app');
+      if (appNode) appNode.innerHTML = '';
+      const htmlStr = '<!DOCTYPE html>\n' + clone.outerHTML;
+      triggerBlobDownload('LettresPrepa_Major_HorsLigne.html', htmlStr, 'text/html;charset=utf-8');
+      showToast('📥 Application hors-ligne téléchargée !', 'green');
+    } catch (e) {
+      showToast('Impossible de générer le fichier sur ce navigateur.', 'amber');
+    }
+  }
+
+  function launchCustomQuiz(title, questions, xpReward, gemsReward, accent) {
+    if (!questions || !questions.length) return;
+    LP.launchLesson({
+      title,
+      accent: accent || '#E53935',
+      mode: 'practice',
+      questions,
+      xpReward: xpReward || 25,
+      gemsReward: gemsReward || 15,
+      nodeId: 'custom_' + Date.now(),
+      helpers: lessonHelpers(),
+      onComplete: (res) => {
+        awardXP(res.xp, res.gems, { lesson: true, perfect: res.perfect });
+        showToast(`🏆 « ${title} » terminé ! +${res.xp} XP · +${res.gems} 💎`, 'green');
+        render();
+      },
+      onExit: () => render()
+    });
+  }
 
   function showToast(msg, tone) {
     ui.toast = { msg, tone: tone || 'green' };
@@ -431,13 +576,14 @@
     const globalPct = Math.round((doneLessons / Math.max(1, totalLessons)) * 100);
 
     const sections = [
-      { id: 0, label: 'Tout (20)' },
+      { id: 0, label: `Tout (${PARCOURS.length})` },
       { id: 1, label: '1 · Thème & Ion' },
       { id: 2, label: '2 · Rép. X' },
       { id: 3, label: '3 · Zola' },
       { id: 4, label: '4 · Woolf' },
       { id: 5, label: '5 · Méthode' },
-      { id: 6, label: '6 · X-ENS' }
+      { id: 6, label: '6 · X-ENS' },
+      { id: 7, label: '7 · Analyse, Culture & Style' }
     ];
 
     const secBar = sections.map(sec => `
@@ -550,7 +696,7 @@
           <div>
             <div class="ptc-kicker">PROGRAMME CPGE 2026-2027 · LES ARCANES DE LA CRÉATION</div>
             <h1 class="ptc-title">Parcours Major Français-Philosophie</h1>
-            <p class="ptc-sub"><strong>20 Unités · ${totalLessons} Leçons · ${totalQ} Questions</strong> · Platon (<em>Ion</em> &amp; <em>République X</em>), Zola (<em>L'Œuvre</em>), Woolf (<em>Un lieu à soi</em>), Dissertation &amp; Résumé.</p>
+            <p class="ptc-sub"><strong>${PARCOURS.length} Unités · ${totalLessons} Leçons · ${totalQ} Questions</strong> · Platon (<em>Ion</em> &amp; <em>République X</em>), Zola (<em>L'Œuvre</em>), Woolf (<em>Un lieu à soi</em>), Analyse Express, Culture &amp; Langue.</p>
           </div>
           <div class="ptc-pct">
             <div class="ptc-pct-val">${globalPct}%</div>
@@ -565,9 +711,29 @@
   }
 
   // ===========================================================================
-  // VUE 2 : COURS COMPLET (12 CHAPITRES ENCYCLOPÉDIQUES)
+  // VUE 2 : COURS COMPLET (12 CHAPITRES) + RÉSUMÉS INTÉGRAUX DES ŒUVRES
   // ===========================================================================
   function renderCourse() {
+    const courseSubTabs = `
+      <div class="subtabs-row">
+        <button type="button" class="duo-btn btn-sm-duo ${ui.courseTab === 'chapters' ? 'duo-btn-green' : 'duo-btn-ghost'}" data-coursetab="chapters">📖 12 Chapitres du Cours</button>
+        <button type="button" class="duo-btn btn-sm-duo ${ui.courseTab === 'works' ? 'duo-btn-blue' : 'duo-btn-ghost'}" data-coursetab="works">📚 Résumés des Œuvres (30 chapitres/étapes)</button>
+      </div>
+    `;
+
+    if (ui.courseTab === 'works') {
+      return `
+        <div class="view-head">
+          <div>
+            <h1>📚 Résumés Intégraux des 4 Textes au Programme</h1>
+            <p class="view-sub">Platon (<em>Ion</em> · 6 étapes &amp; <em>République X</em> 595a–608b · 6 étapes), Émile Zola (<em>L'Œuvre</em> · les 12 chapitres), Virginia Woolf (<em>Un lieu à soi</em> · les 6 chapitres) + personnages &amp; quiz éclair.</p>
+          </div>
+          ${courseSubTabs}
+        </div>
+        ${CW.renderWorksSummaries(ui, S, FE)}
+      `;
+    }
+
     const cats = ['ALL', ...Array.from(new Set(COURSE.map(c => c.category)))];
     const q = FE.stripAccents(ui.courseQuery || '');
     const filtered = COURSE.filter(c => {
@@ -631,11 +797,14 @@
       <div class="view-head">
         <div>
           <h1>📖 Cours Complet CPGE — Les Arcanes de la Création</h1>
-          <p class="view-sub">12 chapitres exhaustifs : thème officiel, Platon (Ion &amp; République X), Zola (12 chapitres), Woolf (6 chapitres), confrontations, méthodes Dissertation &amp; Résumé, citations et oral.</p>
+          <p class="view-sub">12 chapitres exhaustifs + onglet <strong>Résumés Intégraux des Œuvres</strong> (chapitre par chapitre).</p>
         </div>
+        ${courseSubTabs}
+      </div>
+      <div class="concours-toolbar">
+        <div class="sec-pills-row">${catPills}</div>
         <input type="search" id="course-search" class="duo-input" placeholder="🔍 Rechercher un chapitre, concept, personnage…" value="${FE.escapeHtml(ui.courseQuery)}" />
       </div>
-      <div class="sec-pills-row">${catPills}</div>
       <div class="course-layout">
         <aside class="ch-sidebar">${navList || '<div class="empty-msg">Aucun chapitre trouvé.</div>'}</aside>
         <div class="ch-reader">
@@ -885,13 +1054,16 @@
   }
 
   // ===========================================================================
-  // VUE 5 : FICHES MAJOR & 48 FLASHCARDS 3D
+  // VUE 5 : FICHES MAJOR, 60 FLASHCARDS 3D & BOÎTE À OUTILS FRANÇAIS
   // ===========================================================================
   function renderFiches() {
     const tabs = [
-      { id: 'cards', label: '🃏 48 Flashcards 3D' },
-      { id: 'traps', label: '🚨 Top 15 Pièges Jury' },
-      { id: 'lexique', label: '📚 Lexique 30 Notions' },
+      { id: 'cards', label: `🃏 ${FICHES.flashcards.length} Flashcards 3D` },
+      { id: 'figures', label: `🎭 ${TOOLKIT.figures.length} Figures de Style` },
+      { id: 'connectors', label: '🔗 Connecteurs & Style' },
+      { id: 'grammar', label: `✍️ Orthographe (${TOOLKIT.grammarTraps.length})` },
+      { id: 'traps', label: '🚨 Top 15 Pièges' },
+      { id: 'lexique', label: '📚 Lexique (30)' },
       { id: 'specs', label: '📊 Les 6 Concours' }
     ];
     const tabBar = tabs.map(t => `
@@ -947,6 +1119,8 @@
           </div>
         ` : ''}
       `;
+    } else if (ui.fichesTab === 'figures' || ui.fichesTab === 'connectors' || ui.fichesTab === 'grammar') {
+      body = CW.renderToolkitSubtab(ui.fichesTab, ui, FE);
     } else if (ui.fichesTab === 'traps') {
       body = `
         <div class="traps-grid">
@@ -1009,11 +1183,11 @@
     return `
       <div class="view-head">
         <div>
-          <h1>⚡ Fiches Major CPGE &amp; 48 Flashcards Citations</h1>
-          <p class="view-sub">Mémorisation active des citations exactes, lexique grec et esthétique, barèmes officiels et Top 15 Pièges des Rapports de Jury.</p>
+          <h1>⚡ Fiches Major &amp; Boîte à Outils Réussite en Français</h1>
+          <p class="view-sub">${FICHES.flashcards.length} Flashcards 3D, ${TOOLKIT.figures.length} Figures de style avec effets analytiques, Connecteurs d'élite, Top 20 Orthographe/Syntaxe CPGE + Quiz, Lexique et Pièges du Jury.</p>
         </div>
-        <div class="subtabs-row">${tabBar}</div>
       </div>
+      <div class="subtabs-row" style="margin-bottom:16px">${tabBar}</div>
       ${body}
     `;
   }
@@ -1204,12 +1378,91 @@
         <div class="rr-card">
           <div class="rr-card-head"><h3>⚡ Raccourcis DS / Khôlle</h3></div>
           <div class="rr-quick-links">
+            <button type="button" class="rr-ql" id="ql-analyse">🔍 Analyse Express (3 min)</button>
+            <button type="button" class="rr-ql" id="ql-works">📚 Résumés des 4 Œuvres</button>
             <button type="button" class="rr-ql" id="ql-counter">🔢 Compteur officiel CPGE</button>
-            <button type="button" class="rr-ql" id="ql-cards">🃏 48 Flashcards Citations</button>
-            <button type="button" class="rr-ql" id="ql-traps">🚨 Top 15 Pièges du Jury</button>
+            <button type="button" class="rr-ql" id="ql-cards">🃏 ${FICHES.flashcards.length} Flashcards Citations</button>
+            <button type="button" class="rr-ql rr-ql-dl" data-open-download="1">${downloadIconSvg(16)} Télécharger l'application</button>
           </div>
         </div>
       </aside>
+    `;
+  }
+
+  function renderDownloadModal() {
+    if (!ui.showDownloadModal) return '';
+    return `
+      <div class="dl-modal-backdrop" id="download-app-modal" role="dialog" aria-modal="true" aria-label="Télécharger l'application LettresPrépa Major">
+        <div class="dl-modal-card">
+          <div class="dl-modal-head">
+            <div class="dl-modal-brand">
+              ${LP.mascotSvg('celebrate', 46)}
+              <div>
+                <span class="al-step-num">APPLICATION &amp; MODE HORS-LIGNE</span>
+                <h2>Télécharger LettresPrépa Major</h2>
+              </div>
+            </div>
+            <button type="button" class="dl-modal-close" id="dl-modal-close" aria-label="Fermer">✕</button>
+          </div>
+
+          <div class="dl-opt-grid">
+            <div class="dl-opt-box">
+              <div class="dl-opt-ico">📱</div>
+              <h3>1. Installer l'App (PWA — Mobile &amp; PC)</h3>
+              <p>Ajoute l'icône <strong>LettresPrépa</strong> sur ton écran d'accueil ou bureau pour un lancement plein écran, rapide et hors-connexion.</p>
+              ${deferredInstallPrompt
+                ? `<button type="button" class="duo-btn duo-btn-green btn-full-duo" id="dl-pwa-install">${downloadIconSvg(18)} INSTALLER L'APP EN 1 CLIC</button>`
+                : isAppInstalled
+                  ? `<div class="dl-installed-pill">✅ Application déjà installée sur cet appareil !</div>`
+                  : `<div class="dl-steps-mini">
+                      <div><strong>Android / Chrome / Edge :</strong> Menu ⋮ → <em>« Installer l'application »</em> ou <em>« Ajouter à l'écran d'accueil »</em></div>
+                      <div><strong>iPhone / iPad (Safari) :</strong> Icône Partager ⬆️ → <em>« Sur l'écran d'accueil »</em></div>
+                    </div>`}
+            </div>
+
+            <div class="dl-opt-box">
+              <div class="dl-opt-ico">💾</div>
+              <h3>2. Version 100 % Hors-Ligne (.HTML)</h3>
+              <p>Télécharge le fichier unique autonome (tout le parcours, les 12 analyses, les résumés, les 18 études de livres et le compteur CPGE) — fonctionne sans Internet en étude ou dans le train !</p>
+              <button type="button" class="duo-btn duo-btn-blue btn-full-duo" id="dl-offline-html">${downloadIconSvg(18)} TÉLÉCHARGER HORS-LIGNE (.HTML)</button>
+            </div>
+          </div>
+
+          <div class="dl-backup-bar">
+            <div>
+              <strong>🔄 Transférer ma progression (PC ↔ Téléphone)</strong>
+              <p class="muted" style="margin:2px 0 0;font-size:12.5px">Exporte tes XP (${S.xp}), ta série (${S.streak} j), tes leçons et analyses en JSON ou recharge une sauvegarde.</p>
+            </div>
+            <div class="dl-backup-acts">
+              <button type="button" class="duo-btn duo-btn-ghost btn-sm-duo" id="dl-export-json">📤 Exporter (.json)</button>
+              <label class="duo-btn duo-btn-ghost btn-sm-duo" style="cursor:pointer">
+                📥 Importer (.json)
+                <input type="file" id="dl-import-json" accept="application/json" style="display:none" />
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderMobileMoreSheet() {
+    if (!ui.showMobileMore) return '';
+    return `
+      <div class="dl-modal-backdrop" id="mobile-more-sheet" role="dialog" aria-modal="true" aria-label="Plus de sections">
+        <div class="mm-sheet-card">
+          <div class="mm-sheet-head">
+            <strong>⚡ Toutes les sections Major</strong>
+            <button type="button" class="dl-modal-close" id="mm-close" aria-label="Fermer">✕</button>
+          </div>
+          <div class="mm-sheet-grid">
+            <button type="button" class="mm-tile ${ui.view === 'concours' ? 'active' : ''}" data-nav="concours"><span>🏆</span><strong>Concours (36)</strong><small>Disserts &amp; Épreuves</small></button>
+            <button type="button" class="mm-tile ${ui.view === 'fiches' ? 'active' : ''}" data-nav="fiches"><span>⚡</span><strong>Fiches &amp; Outils</strong><small>60 Cartes, Style, Langue</small></button>
+            <button type="button" class="mm-tile ${ui.view === 'shop' ? 'active' : ''}" data-nav="shop"><span>💎</span><strong>Ligues &amp; Boutique</strong><small>Vies, Boosts, Thème</small></button>
+            <button type="button" class="mm-tile mm-tile-dl" data-open-download="1"><span>${downloadIconSvg(24)}</span><strong>Télécharger l'App</strong><small>PWA &amp; Hors-ligne</small></button>
+          </div>
+        </div>
+      </div>
     `;
   }
 
@@ -1221,20 +1474,33 @@
     const app = document.getElementById('app');
     if (!app) return;
 
-    const wideViews = ui.view === 'course' || ui.view === 'resume' || ui.view === 'concours';
+    const wideViews = ui.view === 'analyse' || ui.view === 'course' || ui.view === 'resume' || ui.view === 'culture' || ui.view === 'concours' || ui.view === 'fiches';
     const navItems = [
-      { id: 'parcours', ico: '🗺️', lbl: 'PARCOURS' },
-      { id: 'course', ico: '📖', lbl: 'COURS (12)' },
+      { id: 'parcours', ico: '🗺️', lbl: `PARCOURS (${PARCOURS.length})` },
+      { id: 'analyse', ico: '🔍', lbl: 'ANALYSE EXPRESS' },
+      { id: 'course', ico: '📖', lbl: 'COURS & ŒUVRES' },
       { id: 'resume', ico: '✂️', lbl: 'RÉSUMÉ CPGE' },
+      { id: 'culture', ico: '📚', lbl: 'CULTURE & ORAL' },
       { id: 'concours', ico: '🏆', lbl: 'CONCOURS (36)' },
-      { id: 'fiches', ico: '⚡', lbl: 'FICHES & CARTES' },
+      { id: 'fiches', ico: '⚡', lbl: 'FICHES & OUTILS' },
       { id: 'shop', ico: '💎', lbl: 'LIGUES & BOUTIQUE' }
     ];
 
+    const mobilePrimary = [
+      { id: 'parcours', ico: '🗺️', lbl: 'Parcours' },
+      { id: 'analyse', ico: '🔍', lbl: 'Analyse' },
+      { id: 'course', ico: '📖', lbl: 'Cours' },
+      { id: 'resume', ico: '✂️', lbl: 'Résumé' },
+      { id: 'culture', ico: '📚', lbl: 'Culture' }
+    ];
+    const inMoreSection = ui.view === 'concours' || ui.view === 'fiches' || ui.view === 'shop';
+
     let centerHtml = '';
     if (ui.view === 'parcours') centerHtml = renderParcours();
+    else if (ui.view === 'analyse') centerHtml = `<div id="analyse-lab-root"></div>`;
     else if (ui.view === 'course') centerHtml = renderCourse();
     else if (ui.view === 'resume') centerHtml = `<div id="resume-lab-root"></div>`;
+    else if (ui.view === 'culture') centerHtml = CW.renderCultureView(ui, S, FE);
     else if (ui.view === 'concours') centerHtml = renderConcours();
     else if (ui.view === 'fiches') centerHtml = renderFiches();
     else if (ui.view === 'shop') centerHtml = renderShop();
@@ -1257,6 +1523,12 @@
               </button>
             `).join('')}
           </nav>
+          <div class="duo-sidebar-dl">
+            <button type="button" class="duo-dl-btn" id="btn-download-sidebar" data-open-download="1" title="Télécharger ou installer LettresPrépa Major">
+              <span class="duo-dl-ico">${downloadIconSvg(18)}</span>
+              <span>TÉLÉCHARGER L'APP</span>
+            </button>
+          </div>
           <div class="duo-sidebar-foot">
             <div class="dsf-badge">🏛️ Les arcanes de la création</div>
             <div class="dsf-cnt">Platon · Zola · Virginia Woolf</div>
@@ -1266,6 +1538,7 @@
         <header class="duo-mobile-top">
           <button type="button" class="dmt-brand" data-nav="parcours">${LP.mascotSvg('happy', 30)} <span>LettresPrépa</span></button>
           <div class="dmt-stats">
+            <button type="button" class="dmt-pill dmt-dl-btn" id="btn-download-mobile" data-open-download="1" title="Télécharger l'application" aria-label="Télécharger l'application">${downloadIconSvg(17)}</button>
             <button type="button" class="dmt-pill" data-nav="shop">🔥 ${S.streak}</button>
             <button type="button" class="dmt-pill" data-nav="shop">💎 ${S.gems}</button>
             <button type="button" class="dmt-pill" data-nav="shop">❤️ ${S.infiniteHearts ? '∞' : S.hearts}</button>
@@ -1281,17 +1554,43 @@
         ${wideViews ? '' : renderRightRail()}
 
         <nav class="duo-mobile-bottom">
-          ${navItems.map(it => `
+          ${mobilePrimary.map(it => `
             <button type="button" class="dmb-item ${ui.view === it.id ? 'active' : ''}" data-nav="${it.id}">
               <span class="dmb-ico">${it.ico}</span>
-              <span class="dmb-lbl">${it.lbl.split(' ')[0]}</span>
+              <span class="dmb-lbl">${it.lbl}</span>
             </button>
           `).join('')}
+          <button type="button" class="dmb-item ${inMoreSection || ui.showMobileMore ? 'active' : ''}" id="btn-mobile-more">
+            <span class="dmb-ico">⚡</span>
+            <span class="dmb-lbl">Plus</span>
+          </button>
         </nav>
 
+        ${renderDownloadModal()}
+        ${renderMobileMoreSheet()}
         ${ui.toast ? `<div id="duo-toast" class="duo-toast toast-${ui.toast.tone}">${FE.escapeHtml(ui.toast.msg)}</div>` : ''}
       </div>
     `;
+
+    // Mount Analyse Express Lab when in analyse view
+    if (ui.view === 'analyse') {
+      const mount = document.getElementById('analyse-lab-root');
+      if (mount && AL) {
+        ui.analyseController = AL.renderAnalyseView(mount, {
+          analyseState: ui.analyseState,
+          getAnalyseBest: (id) => (S.doneAnalyses && S.doneAnalyses[id] != null ? S.doneAnalyses[id] : null),
+          getAnalyseDoneCount: () => Object.keys(S.doneAnalyses || {}).length,
+          recordAnalyseResult: (id, score20, autoTimeout) => {
+            const prev = S.doneAnalyses[id];
+            if (prev == null || score20 > prev) S.doneAnalyses[id] = score20;
+            const xpGain = Math.max(15, score20 * 2);
+            const gemsGain = score20 >= 14 ? 20 : 10;
+            awardXP(xpGain, gemsGain, { lesson: true, perfect: score20 >= 18 });
+            showToast(`${autoTimeout ? '⏰ Temps écoulé ! ' : ''}Analyse notée ${score20}/20 · +${xpGain} XP · +${gemsGain} 💎`, score20 >= 12 ? 'green' : 'amber');
+          }
+        });
+      }
+    }
 
     // Mount Résumé Lab when in resume view
     if (ui.view === 'resume') {
@@ -1326,12 +1625,104 @@
     app.querySelectorAll('[data-nav]').forEach(btn => {
       btn.addEventListener('click', () => {
         stopExamTimer();
+        stopAnalyseTimer();
+        stopKholleTimer();
         ui.view = btn.dataset.nav;
         ui.selectedPopover = null;
+        ui.showMobileMore = false;
         window.scrollTo({ top: 0, behavior: 'instant' });
         render();
       });
     });
+
+    // Download App Modal & Mobile More Drawer
+    app.querySelectorAll('[data-open-download]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        ui.showMobileMore = false;
+        ui.showDownloadModal = true;
+        render();
+      });
+    });
+
+    const mobMore = app.querySelector('#btn-mobile-more');
+    if (mobMore) {
+      mobMore.addEventListener('click', (e) => {
+        e.stopPropagation();
+        ui.showMobileMore = !ui.showMobileMore;
+        render();
+      });
+    }
+
+    const mmClose = app.querySelector('#mm-close');
+    if (mmClose) mmClose.addEventListener('click', () => { ui.showMobileMore = false; render(); });
+    const mmBg = app.querySelector('#mobile-more-sheet');
+    if (mmBg) {
+      mmBg.addEventListener('click', (e) => {
+        if (e.target === mmBg) { ui.showMobileMore = false; render(); }
+      });
+    }
+
+    const dlClose = app.querySelector('#dl-modal-close');
+    if (dlClose) dlClose.addEventListener('click', () => { ui.showDownloadModal = false; render(); });
+    const dlBg = app.querySelector('#download-app-modal');
+    if (dlBg) {
+      dlBg.addEventListener('click', (e) => {
+        if (e.target === dlBg) { ui.showDownloadModal = false; render(); }
+      });
+    }
+
+    const pwaInstallBtn = app.querySelector('#dl-pwa-install');
+    if (pwaInstallBtn) {
+      pwaInstallBtn.addEventListener('click', async () => {
+        if (!deferredInstallPrompt) return;
+        try {
+          deferredInstallPrompt.prompt();
+          const choice = await deferredInstallPrompt.userChoice;
+          if (choice && choice.outcome === 'accepted') {
+            isAppInstalled = true;
+            showToast('📱 LettresPrépa Major installé sur ton appareil !', 'green');
+          }
+          deferredInstallPrompt = null;
+          render();
+        } catch (e) {}
+      });
+    }
+
+    const offlineBtn = app.querySelector('#dl-offline-html');
+    if (offlineBtn) offlineBtn.addEventListener('click', downloadOfflineHtmlApp);
+
+    const exportBtn = app.querySelector('#dl-export-json');
+    if (exportBtn) {
+      exportBtn.addEventListener('click', () => {
+        triggerBlobDownload(`lettresprepa_sauvegarde_${todayStr()}.json`, JSON.stringify(S, null, 2), 'application/json;charset=utf-8');
+        showToast('📤 Sauvegarde JSON exportée !', 'green');
+      });
+    }
+
+    const importInput = app.querySelector('#dl-import-json');
+    if (importInput) {
+      importInput.addEventListener('change', () => {
+        const file = importInput.files && importInput.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const parsed = JSON.parse(String(reader.result || '{}'));
+            if (typeof parsed.xp !== 'number') throw new Error('Invalid');
+            Object.assign(S, defaultState(), parsed);
+            saveState();
+            applyTheme();
+            ui.showDownloadModal = false;
+            showToast('📥 Progression restaurée avec succès !', 'green');
+            render();
+          } catch (e) {
+            showToast('Fichier de sauvegarde invalide.', 'amber');
+          }
+        };
+        reader.readAsText(file);
+      });
+    }
 
     // Right rail actions
     app.querySelectorAll('[data-claim-q]').forEach(btn => {
@@ -1354,12 +1745,14 @@
     const hpBtn = app.querySelector('#rr-heart-practice');
     if (hpBtn) hpBtn.addEventListener('click', launchHeartPractice);
 
+    const qlAnalyse = app.querySelector('#ql-analyse');
+    if (qlAnalyse) qlAnalyse.addEventListener('click', () => { ui.view = 'analyse'; render(); });
+    const qlWorks = app.querySelector('#ql-works');
+    if (qlWorks) qlWorks.addEventListener('click', () => { ui.view = 'course'; ui.courseTab = 'works'; render(); });
     const qlCounter = app.querySelector('#ql-counter');
     if (qlCounter) qlCounter.addEventListener('click', () => { ui.view = 'resume'; ui.resumeState.selectedId = 'free'; render(); });
     const qlCards = app.querySelector('#ql-cards');
     if (qlCards) qlCards.addEventListener('click', () => { ui.view = 'fiches'; ui.fichesTab = 'cards'; render(); });
-    const qlTraps = app.querySelector('#ql-traps');
-    if (qlTraps) qlTraps.addEventListener('click', () => { ui.view = 'fiches'; ui.fichesTab = 'traps'; render(); });
 
     // PARCOURS events
     if (ui.view === 'parcours') {
@@ -1374,6 +1767,7 @@
       app.querySelectorAll('[data-open-ch]').forEach(btn => {
         btn.addEventListener('click', () => {
           ui.activeChapterId = btn.dataset.openCh;
+          ui.courseTab = 'chapters';
           ui.courseCat = 'ALL';
           ui.courseQuery = '';
           ui.view = 'course';
@@ -1433,8 +1827,11 @@
       });
     }
 
-    // COURSE events
+    // COURSE & WORKS SUMMARIES events
     if (ui.view === 'course') {
+      app.querySelectorAll('[data-coursetab]').forEach(btn => {
+        btn.addEventListener('click', () => { ui.courseTab = btn.dataset.coursetab; render(); });
+      });
       app.querySelectorAll('[data-ccat]').forEach(btn => {
         btn.addEventListener('click', () => { ui.courseCat = btn.dataset.ccat; render(); });
       });
@@ -1456,6 +1853,195 @@
           render();
           const cs2 = document.getElementById('course-search');
           if (cs2) { cs2.focus(); cs2.selectionStart = cs2.selectionEnd = cs2.value.length; }
+        });
+      }
+
+      // Works summaries bindings
+      app.querySelectorAll('[data-wsid]').forEach(btn => {
+        btn.addEventListener('click', () => { ui.activeWorkId = btn.dataset.wsid; ui.workQuery = ''; render(); });
+      });
+      app.querySelectorAll('[data-wsread]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const key = btn.dataset.wsread;
+          if (S.readWorkParts[key]) {
+            delete S.readWorkParts[key];
+            saveState();
+          } else {
+            S.readWorkParts[key] = true;
+            awardXP(5, 2, {});
+            FE.Sound.correct();
+          }
+          render();
+        });
+      });
+      app.querySelectorAll('[data-wsquiz]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const w = WORKS.find(x => x.id === btn.dataset.wsquiz);
+          if (w && w.quickQuiz) {
+            launchCustomQuiz(`Quiz Éclair — ${w.title.split('·')[0].trim()}`, w.quickQuiz, 20, 12, w.color);
+          }
+        });
+      });
+      const wsSearch = app.querySelector('#ws-search');
+      if (wsSearch) {
+        wsSearch.addEventListener('input', () => {
+          ui.workQuery = wsSearch.value;
+          render();
+          const ws2 = document.getElementById('ws-search');
+          if (ws2) { ws2.focus(); ws2.selectionStart = ws2.selectionEnd = ws2.value.length; }
+        });
+      }
+    }
+
+    // CULTURE, 18 LIVRES & SIMULATEUR KHÔLLE events
+    if (ui.view === 'culture') {
+      app.querySelectorAll('[data-cultab]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          stopKholleTimer();
+          ui.cultureTab = btn.dataset.cultab;
+          render();
+        });
+      });
+      app.querySelectorAll('[data-bcat]').forEach(btn => {
+        btn.addEventListener('click', () => { ui.bookCat = btn.dataset.bcat; render(); });
+      });
+      app.querySelectorAll('[data-bkid]').forEach(btn => {
+        btn.addEventListener('click', () => { ui.activeBookId = btn.dataset.bkid; render(); });
+      });
+      app.querySelectorAll('[data-jump-book]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          ui.activeBookId = btn.dataset.jumpBook;
+          ui.bookCat = 'ALL';
+          ui.bookQuery = '';
+          ui.cultureTab = 'books';
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          render();
+        });
+      });
+      const bSearch = app.querySelector('#book-search');
+      if (bSearch) {
+        bSearch.addEventListener('input', () => {
+          ui.bookQuery = bSearch.value;
+          render();
+          const b2 = document.getElementById('book-search');
+          if (b2) { b2.focus(); b2.selectionStart = b2.selectionEnd = b2.value.length; }
+        });
+      }
+      const markBook = app.querySelector('#bk-mark-read');
+      if (markBook) {
+        markBook.addEventListener('click', () => {
+          const id = ui.activeBookId;
+          if (S.readBooks[id]) {
+            delete S.readBooks[id];
+            saveState();
+          } else {
+            S.readBooks[id] = true;
+            awardXP(15, 8, {});
+            FE.Sound.correct();
+            showToast('📖 Livre intégré à ta culture ! +15 XP · +8 💎', 'green');
+          }
+          render();
+        });
+      }
+
+      // Culture quizzes
+      const cS1 = app.querySelector('#cult-launch-s1');
+      if (cS1) cS1.addEventListener('click', () => launchCustomQuiz('Culture Générale — Antiquité & XIXe', CULTURE.cultureQuiz.slice(0, 8), 30, 15, '#E53935'));
+      const cS2 = app.querySelector('#cult-launch-s2');
+      if (cS2) cS2.addEventListener('click', () => launchCustomQuiz('Culture Générale — XXe & Sciences Humaines', CULTURE.cultureQuiz.slice(8, 16), 30, 15, '#1CB0F6'));
+      const cAll = app.querySelector('#cult-launch-all');
+      if (cAll) cAll.addEventListener('click', () => launchCustomQuiz('Marathon Culture Générale (16 Q)', CULTURE.cultureQuiz, 60, 30, '#D81B60'));
+
+      // Khôlle simulator bindings
+      const khRand = app.querySelector('#kh-random');
+      if (khRand) {
+        khRand.addEventListener('click', () => {
+          stopKholleTimer();
+          const list = CULTURE.kholleSubjects || [];
+          const pick = list[Math.floor(Math.random() * list.length)];
+          if (pick) {
+            ui.activeKholleId = pick.id;
+            ui.kholleState.showGuide = false;
+            ui.kholleState.remainingSec = ui.kholleState.preset;
+            FE.Sound.pop();
+            render();
+          }
+        });
+      }
+      const khSel = app.querySelector('#kh-select');
+      if (khSel) {
+        khSel.addEventListener('change', () => {
+          stopKholleTimer();
+          ui.activeKholleId = khSel.value;
+          ui.kholleState.showGuide = false;
+          ui.kholleState.remainingSec = ui.kholleState.preset;
+          render();
+        });
+      }
+      app.querySelectorAll('[data-khpreset]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          stopKholleTimer();
+          const sec = Number(btn.dataset.khpreset);
+          ui.kholleState.preset = sec;
+          ui.kholleState.remainingSec = sec;
+          render();
+        });
+      });
+      const khToggle = app.querySelector('#kh-timer-toggle');
+      if (khToggle) {
+        khToggle.addEventListener('click', () => {
+          if (ui.kholleState.running) {
+            stopKholleTimer();
+            render();
+          } else {
+            ui.kholleState.running = true;
+            ui.kholleState.interval = setInterval(() => {
+              ui.kholleState.remainingSec = Math.max(0, ui.kholleState.remainingSec - 1);
+              const el = document.getElementById('kh-clock-val');
+              if (el) {
+                const m = Math.floor(ui.kholleState.remainingSec / 60);
+                const s = ui.kholleState.remainingSec % 60;
+                el.textContent = `⏱ ${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+              }
+              if (ui.kholleState.remainingSec === 0) {
+                stopKholleTimer();
+                FE.Sound.fanfare();
+                showToast('⏰ Temps de khôlle écoulé ! Consulte les pistes Major et évalue-toi.', 'amber');
+                render();
+              }
+            }, 1000);
+            render();
+          }
+        });
+      }
+      const khReset = app.querySelector('#kh-timer-reset');
+      if (khReset) {
+        khReset.addEventListener('click', () => {
+          stopKholleTimer();
+          ui.kholleState.remainingSec = ui.kholleState.preset;
+          render();
+        });
+      }
+      const khGuide = app.querySelector('#kh-toggle-guide');
+      if (khGuide) {
+        khGuide.addEventListener('click', () => { ui.kholleState.showGuide = !ui.kholleState.showGuide; render(); });
+      }
+      app.querySelectorAll('[data-khgrid]').forEach(inp => {
+        inp.addEventListener('input', () => {
+          ui.kholleState.grid[inp.dataset.khgrid] = Number(inp.value);
+          render();
+        });
+      });
+      const khVal = app.querySelector('#kh-validate-oral');
+      if (khVal) {
+        khVal.addEventListener('click', () => {
+          stopKholleTimer();
+          const g = ui.kholleState.grid;
+          const tot = g.pb + g.maitrise + g.liens + g.oral + g.entretien;
+          awardXP(30, 15, { lesson: true });
+          FE.Sound.fanfare();
+          showToast(`🎙️ Khôlle validée (${tot}/20) ! +30 XP · +15 💎`, 'green');
+          render();
         });
       }
     }
@@ -1562,11 +2148,28 @@
       }
     }
 
-    // FICHES & FLASHCARDS events
+    // FICHES, FLASHCARDS & BOÎTE À OUTILS events
     if (ui.view === 'fiches') {
       app.querySelectorAll('[data-ftab]').forEach(btn => {
         btn.addEventListener('click', () => { ui.fichesTab = btn.dataset.ftab; render(); });
       });
+      app.querySelectorAll('[data-figfam]').forEach(btn => {
+        btn.addEventListener('click', () => { ui.figFamily = btn.dataset.figfam; render(); });
+      });
+      const figS = app.querySelector('#fig-search');
+      if (figS) {
+        figS.addEventListener('input', () => {
+          ui.figQuery = figS.value;
+          render();
+          const s2 = document.getElementById('fig-search');
+          if (s2) { s2.focus(); s2.selectionStart = s2.selectionEnd = s2.value.length; }
+        });
+      }
+      const tkQuiz = app.querySelector('#tk-launch-quiz');
+      if (tkQuiz) {
+        tkQuiz.addEventListener('click', () => launchCustomQuiz('Quiz Langue, Syntaxe & Figures de Style (16 Q)', TOOLKIT.toolkitQuiz, 50, 25, '#B71C1C'));
+      }
+
       app.querySelectorAll('[data-ctag]').forEach(btn => {
         btn.addEventListener('click', () => {
           ui.cardTag = btn.dataset.ctag;
@@ -1675,7 +2278,7 @@
       if (pU) pU.addEventListener('click', () => {
         PARCOURS.forEach(u => { S.unlockedUnits[u.id] = true; });
         saveState();
-        showToast('🔓 Les 20 unités sont débloquées en accès libre !', 'green');
+        showToast(`🔓 Les ${PARCOURS.length} unités sont débloquées en accès libre !`, 'green');
         render();
       });
       const pR = app.querySelector('#pref-reset');
@@ -1692,6 +2295,15 @@
   document.addEventListener('click', () => {
     if (ui.selectedPopover) {
       ui.selectedPopover = null;
+      render();
+    }
+  });
+
+  // Ferme le modal téléchargement / drawer sur Échap
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && (ui.showDownloadModal || ui.showMobileMore)) {
+      ui.showDownloadModal = false;
+      ui.showMobileMore = false;
       render();
     }
   });
